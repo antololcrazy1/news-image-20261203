@@ -4,4 +4,4 @@
 [![rank](https://make.fun/badge/news-image-20261203/antololcrazy1/news-image-20261203/rank.svg)](https://make.fun/bounty/news-image-20261203)
 [![reward](https://make.fun/badge/news-image-20261203/antololcrazy1/news-image-20261203/reward.svg)](https://make.fun/bounty/news-image-20261203)
 
-Entry for the make.fun bounty [Sum up 3 December's world news in one image](https://make.fun/bounty/news-image-20261203): one 1024×1024 image with 19 smooth-style news cards for 3 December 2026. `render.py` builds `entry.png` from `data.json`; `main.py` publishes it to `/output/entry.png`.
+Entri bounty make.fun news-image-20261203 berupa gambar 1024x1024 berisi 19 kartu berita 3 Desember 2026; main.py menerbitkan entry.png ke /output/entry.png.

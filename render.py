@@ -1,156 +1,204 @@
-#!/usr/bin/env python3
-"""Render one day's world news as a single smooth vector-style image.
+"""Render the World News image for make.fun news-image-20261203.
 
-Reads data.json beside this file and writes entry.png beside it.
-Deterministic: same data in, same bytes out.
+Reads data.json next to this file and draws a smooth, non-pixel
+1024x1024 news poster: a large lead story on top and a neat grid of
+news cards below, dated 3 December 2026.
+Usage: python3 render.py [output.png]   (default: entry.png)
 """
+
 import json
-import os
-import textwrap
+import sys
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-W = H = 1024
-BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
-REG = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+WIDTH = 1024
+HEIGHT = 1024
+MARGIN = 32
 
-NAVY_TOP = (9, 26, 54)
-NAVY_BOT = (18, 52, 102)
-INK = (16, 28, 48)
-MUTED = (92, 108, 130)
-CARD = (247, 249, 252)
-AMBER = (245, 166, 35)
-WHITE = (255, 255, 255)
-CHIP_COLORS = [
-    (214, 69, 65), (36, 110, 190), (24, 150, 110), (150, 84, 200),
-    (222, 125, 30), (20, 140, 160), (190, 60, 110), (90, 120, 40),
+BG_TOP = (15, 23, 42)
+BG_BOTTOM = (30, 41, 59)
+CARD_BG = (248, 250, 252)
+CARD_SHADOW = (10, 15, 30)
+INK = (15, 23, 42)
+MUTED = (71, 85, 105)
+LIGHT = (226, 232, 240)
+AMBER = (245, 158, 11)
+AMBER_DARK = (180, 83, 9)
+TEAL = (13, 148, 136)
+
+BOLD_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+]
+REGULAR_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
 ]
 
 
-def font(path, size):
-    return ImageFont.truetype(path, size)
+def load_font(size, bold=False):
+    for candidate in BOLD_CANDIDATES if bold else REGULAR_CANDIDATES:
+        if Path(candidate).exists():
+            return ImageFont.truetype(candidate, size)
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
-def wrap(draw, text, fnt, max_w, max_lines):
+def wrap_text(draw, text, font, max_width, max_lines):
     words = text.split()
-    lines, cur = [], ""
-    for w in words:
-        trial = (cur + " " + w).strip()
-        if draw.textlength(trial, font=fnt) <= max_w:
-            cur = trial
+    lines = []
+    current = ""
+    for word in words:
+        trial = f"{current} {word}".strip()
+        if draw.textlength(trial, font=font) <= max_width:
+            current = trial
         else:
-            if cur:
-                lines.append(cur)
-            cur = w
-            if len(lines) == max_lines:
+            if current:
+                lines.append(current)
+            current = word
+            if len(lines) >= max_lines:
                 break
-    if cur and len(lines) < max_lines:
-        lines.append(cur)
-    if len(lines) == max_lines:
+    if current and len(lines) < max_lines:
+        lines.append(current)
+    if lines and len(lines) == max_lines:
         joined = " ".join(lines)
-        if len(joined) < len(text):
-            lines[-1] = lines[-1].rstrip(" ,.;") + "…"
+        if joined != text:
+            last = lines[-1]
+            while last and draw.textlength(last + "…", font=font) > max_width:
+                last = last.rsplit(" ", 1)[0] if " " in last else last[:-1]
+            lines[-1] = last + "…"
     return lines
 
 
-def gradient_bg():
-    img = Image.new("RGB", (W, H), NAVY_TOP)
-    px = img.load()
-    for y in range(H):
-        t = y / (H - 1)
-        c = tuple(int(NAVY_TOP[i] + (NAVY_BOT[i] - NAVY_TOP[i]) * t) for i in range(3))
-        for x in range(0, W, 4):
-            for dx in range(4):
-                px[x + dx, y] = c
-    d = ImageDraw.Draw(img, "RGBA")
-    # soft globe rings, top right
-    for r in (210, 160, 110):
-        d.ellipse([W - 150 - r, -140 - r, W - 150 + r, -140 + r],
-                  outline=(255, 255, 255, 36), width=3)
-    d.ellipse([W - 165, -155, W - 135, -125], fill=(245, 166, 35, 200))
-    return img
+def draw_lines(draw, lines, x, y, font, fill, line_height):
+    for line in lines:
+        draw.text((x, y), line, font=font, fill=fill)
+        y += line_height
+    return y
 
 
-def chip(draw, x, y, label, color):
-    f = font(BOLD, 13)
-    tw = draw.textlength(label, font=f)
-    draw.rounded_rectangle([x, y, x + tw + 16, y + 20], radius=10, fill=color)
-    draw.text((x + 8, y + 2), label, font=f, fill=WHITE)
-    return x + tw + 16
+def draw_card(draw, box, region, headline, sub, fonts, accent, big=False):
+    x0, y0, x1, y1 = box
+    draw.rounded_rectangle(
+        (x0, y0 + 3, x1, y1 + 3), radius=16, fill=CARD_SHADOW
+    )
+    draw.rounded_rectangle(box, radius=16, fill=CARD_BG)
+    draw.rounded_rectangle((x0, y0, x0 + 8, y1), radius=4, fill=accent)
+
+    pad = 18 if big else 14
+    text_x = x0 + pad + 6
+    max_width = x1 - text_x - pad
+    region_font, headline_font, sub_font = fonts
+
+    y = y0 + (14 if big else 10)
+    draw.text((text_x, y), region.upper(), font=region_font, fill=accent)
+    y += 26 if big else 19
+
+    headline_lines = wrap_text(
+        draw, headline, headline_font, max_width, 2
+    )
+    y = draw_lines(
+        draw,
+        headline_lines,
+        text_x,
+        y,
+        headline_font,
+        INK,
+        40 if big else 22,
+    )
+    y += 4 if big else 2
+
+    sub_lines = wrap_text(draw, sub, sub_font, max_width, 2)
+    draw_lines(
+        draw, sub_lines, text_x, y, sub_font, MUTED, 24 if big else 17
+    )
 
 
-def fit_font(draw, text, path, size, max_w):
-    while size > 10 and draw.textlength(text, font=font(path, size)) > max_w:
-        size -= 1
-    return font(path, size)
+def render(data, output_path):
+    image = Image.new("RGB", (WIDTH, HEIGHT), BG_TOP)
+    draw = ImageDraw.Draw(image)
+
+    for y in range(HEIGHT):
+        t = y / (HEIGHT - 1)
+        color = tuple(
+            round(BG_TOP[i] + (BG_BOTTOM[i] - BG_TOP[i]) * t)
+            for i in range(3)
+        )
+        draw.line((0, y, WIDTH, y), fill=color)
+
+    title_font = load_font(48, bold=True)
+    date_font = load_font(22, bold=True)
+    strap_font = load_font(19)
+    lead_fonts = (load_font(17, bold=True), load_font(36, bold=True), load_font(20))
+    card_fonts = (load_font(13, bold=True), load_font(19, bold=True), load_font(14))
+    footer_font = load_font(15)
+
+    draw.text((MARGIN, 22), "WORLD NEWS", font=title_font, fill=(255, 255, 255))
+    draw.text(
+        (MARGIN, 80), data.get("date_line", "3 December 2026"),
+        font=date_font, fill=AMBER,
+    )
+    draw.text(
+        (MARGIN, 108), data.get("strapline", ""),
+        font=strap_font, fill=LIGHT,
+    )
+
+    content_width = WIDTH - 2 * MARGIN
+    lead = data["lead"]
+    draw_card(
+        draw,
+        (MARGIN, 142, MARGIN + content_width, 284),
+        lead.get("region", ""),
+        lead.get("headline", ""),
+        lead.get("sub", ""),
+        lead_fonts,
+        AMBER_DARK,
+        big=True,
+    )
+
+    stories = data.get("stories", [])
+    cols = 3
+    gap_x = 12
+    gap_y = 9
+    card_w = (content_width - gap_x * (cols - 1)) // cols
+    card_h = 104
+    grid_y = 296
+
+    for index, story in enumerate(stories):
+        col = index % cols
+        row = index // cols
+        x0 = MARGIN + col * (card_w + gap_x)
+        y0 = grid_y + row * (card_h + gap_y)
+        draw_card(
+            draw,
+            (x0, y0, x0 + card_w, y0 + card_h),
+            story.get("region", ""),
+            story.get("headline", ""),
+            story.get("sub", ""),
+            card_fonts,
+            TEAL,
+        )
+
+    footer = data.get("footer", "")
+    footer_width = draw.textlength(footer, font=footer_font)
+    draw.text(
+        ((WIDTH - footer_width) / 2, 978), footer,
+        font=footer_font, fill=LIGHT,
+    )
+
+    image.save(output_path, format="PNG")
 
 
 def main():
-    with open(os.path.join(HERE, "data.json"), encoding="utf-8") as fh:
-        data = json.load(fh)
-
-    img = gradient_bg()
-    d = ImageDraw.Draw(img)
-    margin = 36
-
-    # Header
-    d.text((margin, 26), "WORLD NEWS", font=font(BOLD, 62), fill=WHITE)
-    d.text((margin + 2, 98), data["date_line"], font=font(BOLD, 30), fill=AMBER)
-    d.text((margin + 2, 134), data["strapline"], font=font(REG, 19), fill=(190, 205, 228))
-
-    # Lead card
-    lead = data["lead"]
-    ly = 164
-    lh = 140
-    d.rounded_rectangle([margin, ly, W - margin, ly + lh], radius=18, fill=CARD)
-    d.rounded_rectangle([margin, ly, margin + 14, ly + lh], radius=7, fill=AMBER)
-    chip(d, margin + 30, ly + 14, lead["region"], CHIP_COLORS[0])
-    d.text((margin + 30, ly + 42), lead["headline"], font=font(BOLD, 38), fill=INK)
-    sub_lines = wrap(d, lead["sub"], font(REG, 20), W - margin * 2 - 60, 2)
-    for i, ln in enumerate(sub_lines):
-        d.text((margin + 30, ly + 88 + i * 24), ln, font=font(REG, 20), fill=MUTED)
-
-    # Story grid: 3 columns x 6 rows
-    stories = data["stories"][:18]
-    gx, gy = margin, ly + lh + 12
-    gap = 10
-    cw = (W - margin * 2 - gap * 2) // 3
-    ch = 84
-    for i, s in enumerate(stories):
-        col, row = i % 3, i // 3
-        x = gx + col * (cw + gap)
-        y = gy + row * (ch + gap)
-        d.rounded_rectangle([x, y, x + cw, y + ch], radius=12, fill=CARD)
-        chip(d, x + 11, y + 7, s["region"], CHIP_COLORS[i % len(CHIP_COLORS)])
-        hl = wrap(d, s["headline"], font(BOLD, 18), cw - 22, 2)
-        for j, ln in enumerate(hl):
-            d.text((x + 11, y + 29 + j * 19), ln, font=font(BOLD, 18), fill=INK)
-        sl = wrap(d, s["sub"], font(REG, 14), cw - 22, 1)
-        if sl:
-            d.text((x + 11, y + ch - 17), sl[0], font=font(REG, 14), fill=MUTED)
-
-    grid_bottom = gy + 6 * ch + 5 * gap
-
-    # Ticker strip
-    ty = grid_bottom + 10
-    d.rounded_rectangle([margin, ty, W - margin, ty + 38], radius=10, fill=(7, 18, 38))
-    tick_f = fit_font(d, data["ticker"], BOLD, 19, W - margin * 2 - 28)
-    d.text((margin + 14, ty + 8), data["ticker"], font=tick_f, fill=AMBER)
-
-    # Date-check strip
-    dy = ty + 48
-    d.rounded_rectangle([margin, dy, W - margin, dy + 52], radius=10, fill=(255, 255, 255))
-    dc = wrap(d, data["date_check"], font(REG, 16), W - margin * 2 - 28, 2)
-    for i, ln in enumerate(dc):
-        d.text((margin + 14, dy + 8 + i * 21), ln, font=font(REG, 16), fill=INK)
-
-    # Footer
-    d.text((margin, dy + 62), data["footer"], font=font(REG, 15), fill=(160, 178, 205))
-
-    out = os.path.join(HERE, "entry.png")
-    img.save(out, format="PNG", optimize=True)
-    print(out, os.path.getsize(out), "bytes")
+    base = Path(__file__).resolve().parent
+    data = json.loads((base / "data.json").read_text(encoding="utf-8"))
+    output_path = Path(sys.argv[1]) if len(sys.argv) > 1 else base / "entry.png"
+    render(data, output_path)
 
 
 if __name__ == "__main__":

@@ -1,14 +1,17 @@
-#!/usr/bin/env python3
-"""Entry program: publish the bundled news image to /output/entry.png."""
-import os
+"""Publish the approved entry image for make.fun news-image-20261203.
+
+Copies the bundled entry.png next to this file to /output/entry.png.
+"""
+
+from pathlib import Path
 import shutil
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 
-
-def main():
-    os.makedirs("/output", exist_ok=True)
-    shutil.copyfile(os.path.join(HERE, "entry.png"), "/output/entry.png")
+def main() -> None:
+    source = Path(__file__).resolve().parent / "entry.png"
+    output_dir = Path("/output")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, output_dir / "entry.png")
 
 
 if __name__ == "__main__":
